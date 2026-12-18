@@ -1,0 +1,4 @@
+-que no se vea la trayectoria completa, sino solo la inicial. o sea que cuando cargues que no se vea la trayectoria. 
+-agregarle items de escopeta que haga headshot
+-que el daño se base en donde lo recibe el stick fight. si es en la cabeza que baje mas, en el cuerpo o daño en el suelo que sea poco daño
+-que el terreno protega de daño. o sea si choca a un terreno el daño disminuye
