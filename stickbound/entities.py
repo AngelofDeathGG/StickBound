@@ -143,6 +143,18 @@ class Stickman:
     def distance_to(self, px: float, py: float) -> float:
         return _distance_point_segment(px, py, self.x, self.y - 58, self.x, self.y - 4)
 
+    def blast_zone(self, px: float, py: float) -> tuple[float, str, tuple[float, float]]:
+        """Devuelve (distancia, zona afectada, punto de esa zona) para una explosión."""
+        hx, hy = self.head
+        d_head = max(0.0, math.hypot(px - hx, py - hy) - 10.0)
+        d_body = _distance_point_segment(px, py, self.x, self.y - 50, self.x, self.y - 24)
+        d_legs = _distance_point_segment(px, py, self.x, self.y - 24, self.x, self.y - 2)
+        if d_head <= d_body and d_head <= d_legs:
+            return d_head, "head", (hx, hy)
+        if d_body <= d_legs:
+            return d_body, "body", (self.x, self.y - 37)
+        return d_legs, "legs", (self.x, self.y - 13)
+
     def draw(
         self,
         surface: pygame.Surface,
@@ -153,6 +165,7 @@ class Stickman:
         charging: bool = False,
         time: float = 0.0,
         ghost: bool = False,
+        weapon: str = "bomb",
     ) -> None:
         if not self.alive:
             return
@@ -211,13 +224,30 @@ class Stickman:
         pygame.draw.circle(surface, WHITE, (round(eye_x), round(head[1] - 1)), 1)
         pygame.draw.circle(surface, BLACK, (round(eye_x + self.facing), round(head[1] - 1)), 1)
 
-        # La bomba en la mano del stickman activo.
+        # Arma en la mano del stickman activo.
         if active:
             bomb_center = aim_hand
-            ui.draw_bomb_icon(surface, bomb_center, 6, GOLD)
-            if charging:
-                pulse = int(2 + 2 * (0.5 + 0.5 * math.sin(time * 11)))
-                pygame.draw.circle(surface, (255, 221, 126), (int(bomb_center[0]), int(bomb_center[1])), 8 + pulse, 1)
+            if weapon == "shotgun":
+                ui.draw_shotgun_icon(
+                    surface,
+                    (bomb_center[0] + self.facing * 10, bomb_center[1] - 2),
+                    44,
+                    GOLD_LIGHT if charging else self.light,
+                    self.facing,
+                )
+            elif weapon == "ultimate":
+                ui.draw_laser_icon(
+                    surface,
+                    (bomb_center[0] + self.facing * 10, bomb_center[1] - 2),
+                    40,
+                    (255, 120, 130),
+                    self.facing,
+                )
+            else:
+                ui.draw_bomb_icon(surface, bomb_center, 6, GOLD)
+                if charging:
+                    pulse = int(2 + 2 * (0.5 + 0.5 * math.sin(time * 11)))
+                    pygame.draw.circle(surface, (255, 221, 126), (int(bomb_center[0]), int(bomb_center[1])), 8 + pulse, 1)
 
         self._draw_health(surface, x, y, active, time)
 
@@ -318,12 +348,9 @@ class Bomb:
                 point[2] -= h
             self.trail = [p for p in self.trail if p[2] > 0]
 
-            if self.age > 0.22:
-                for unit in units:
-                    if unit is self.owner and self.age < 0.32:
-                        continue
-                    if unit.hit_by_point(self.x, self.y, self.radius):
-                        return Impact("unit", self.x, self.y, unit, self.peak_y)
+            for unit in units:
+                if unit.hit_by_point(self.x, self.y, self.radius):
+                    return Impact("unit", self.x, self.y, unit, self.peak_y)
 
             if self.x <= -35 or self.x >= 1315 or self.y > 745:
                 return Impact("void", self.x, self.y, peak_y=self.peak_y)
@@ -563,6 +590,52 @@ def explosion_particles(x: float, y: float, team: int, rng: random.Random | None
                 drag=0.99,
                 shrink=False,
                 kind="debris",
+            )
+        )
+    return particles
+
+
+def blood_particles(x: float, y: float, rng: random.Random | None = None) -> list[Particle]:
+    """Chorros de sangre que brotan de la cabeza tras un headshot."""
+    rng = rng or random.Random()
+    colors = [(198, 26, 38), (160, 16, 28), (226, 46, 54), (120, 10, 20)]
+    particles: list[Particle] = []
+    for _ in range(34):
+        angle = rng.uniform(0, math.tau)
+        speed = rng.uniform(50, 280)
+        life = rng.uniform(0.35, 0.85)
+        particles.append(
+            Particle(
+                x + rng.uniform(-3, 3),
+                y + rng.uniform(-3, 3),
+                math.cos(angle) * speed,
+                math.sin(angle) * speed - rng.uniform(20, 110),
+                life,
+                life,
+                rng.uniform(1.6, 4.6),
+                rng.choice(colors),
+                gravity=520,
+                drag=0.985,
+                kind="circle",
+            )
+        )
+    for _ in range(8):
+        angle = rng.uniform(-math.pi, 0)
+        speed = rng.uniform(180, 420)
+        life = rng.uniform(0.25, 0.5)
+        particles.append(
+            Particle(
+                x,
+                y,
+                math.cos(angle) * speed,
+                math.sin(angle) * speed,
+                life,
+                life,
+                rng.uniform(1.2, 2.2),
+                rng.choice(colors),
+                gravity=620,
+                drag=0.99,
+                kind="spark",
             )
         )
     return particles

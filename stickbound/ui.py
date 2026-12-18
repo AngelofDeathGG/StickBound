@@ -363,6 +363,103 @@ def draw_crown(surface: pygame.Surface, center: tuple[float, float], size: int, 
         pygame.draw.circle(surface, lerp_color(color, WHITE, 0.55), (int(cx + w * gx), int(cy + h * 0.15)), max(2, size // 14))
 
 
+def draw_wind_arrow(
+    surface: pygame.Surface,
+    center: tuple[float, float],
+    size: float,
+    direction: int,
+    color: tuple[int, int, int],
+    outline: tuple[int, int, int] = (5, 9, 15),
+) -> None:
+    """Flecha direccional estilo Windows (bloque con punta) para el viento."""
+    cx, cy = center
+    d = 1 if direction >= 0 else -1
+    s = float(size)
+
+    def pt(dx: float, dy: float) -> tuple[int, int]:
+        return (int(round(cx + d * dx * s)), int(round(cy + dy * s)))
+
+    shape = [
+        pt(-0.62, -0.15),
+        pt(0.12, -0.15),
+        pt(0.12, -0.42),
+        pt(0.68, 0.0),
+        pt(0.12, 0.42),
+        pt(0.12, 0.15),
+        pt(-0.62, 0.15),
+    ]
+    pygame.draw.polygon(surface, outline, [(px - d, py + 2) for px, py in shape])
+    pygame.draw.polygon(surface, color, shape)
+    pygame.draw.polygon(surface, lerp_color(color, WHITE, 0.45), shape, 1)
+
+
+def draw_shotgun_icon(
+    surface: pygame.Surface,
+    center: tuple[float, float],
+    width: int = 46,
+    color: tuple[int, int, int] = (216, 224, 238),
+    facing: int = 1,
+) -> None:
+    """Escopeta estilizada de perfil. `facing` = 1 mira a la derecha."""
+    w = max(16, int(width))
+    h = max(12, int(w * 0.36))
+    layer = pygame.Surface((w, h), pygame.SRCALPHA)
+    ink = (6, 10, 17)
+    wood = (156, 101, 58)
+    wood_dark = (92, 60, 36)
+
+    # Culata de madera.
+    stock = [(0, h * 0.32), (w * 0.28, h * 0.30), (w * 0.28, h * 0.62), (w * 0.10, h * 0.96), (0, h * 0.96)]
+    pygame.draw.polygon(layer, ink, stock)
+    inner = [(2, h * 0.38), (w * 0.25, h * 0.36), (w * 0.25, h * 0.58), (w * 0.09, h * 0.88), (2, h * 0.88)]
+    pygame.draw.polygon(layer, wood, inner)
+    pygame.draw.line(layer, wood_dark, (w * 0.06, h * 0.52), (w * 0.24, h * 0.5), max(1, int(h * 0.06)))
+
+    # Cañones dobles.
+    for off in (0.34, 0.54):
+        y = h * off
+        pygame.draw.line(layer, ink, (w * 0.25, y + 2), (w * 0.99, y), max(3, int(h * 0.12)))
+        pygame.draw.line(layer, color, (w * 0.27, y + 2), (w * 0.97, y), max(2, int(h * 0.07)))
+    # Guardamanos.
+    pygame.draw.line(layer, ink, (w * 0.40, h * 0.66), (w * 0.66, h * 0.62), max(3, int(h * 0.12)))
+    pygame.draw.line(layer, wood_dark, (w * 0.41, h * 0.66), (w * 0.65, h * 0.62), max(2, int(h * 0.06)))
+    # Gatillo.
+    pygame.draw.arc(layer, ink, (w * 0.24, h * 0.42, w * 0.16, h * 0.4), math.pi, math.tau, 2)
+
+    if facing < 0:
+        layer = pygame.transform.flip(layer, True, False)
+    rect = layer.get_rect(center=(round(center[0]), round(center[1])))
+    surface.blit(layer, rect.topleft)
+
+
+def draw_laser_icon(
+    surface: pygame.Surface,
+    center: tuple[float, float],
+    width: int = 36,
+    color: tuple[int, int, int] = (255, 120, 130),
+    facing: int = 1,
+) -> None:
+    """Emisor de láser con un haz fino. `facing` = 1 apunta a la derecha."""
+    w = max(16, int(width))
+    h = max(12, int(w * 0.44))
+    layer = pygame.Surface((w, h), pygame.SRCALPHA)
+    ink = (6, 10, 17)
+    body = pygame.Rect(int(w * 0.06), int(h * 0.3), int(w * 0.34), int(h * 0.42))
+    pygame.draw.rect(layer, ink, body.inflate(4, 4), border_radius=4)
+    pygame.draw.rect(layer, (176, 184, 200), body, border_radius=3)
+    lens = (body.right, int(h * 0.5))
+    pygame.draw.circle(layer, ink, lens, max(3, int(h * 0.2)))
+    pygame.draw.circle(layer, color, lens, max(2, int(h * 0.14)))
+    beam_y = int(h * 0.5)
+    pygame.draw.line(layer, (*color, 90), (body.right, beam_y), (w - 2, beam_y), max(4, int(h * 0.22)))
+    pygame.draw.line(layer, (*color, 255), (body.right, beam_y), (w - 2, beam_y), max(1, int(h * 0.08)))
+
+    if facing < 0:
+        layer = pygame.transform.flip(layer, True, False)
+    rect = layer.get_rect(center=(round(center[0]), round(center[1])))
+    surface.blit(layer, rect.topleft)
+
+
 def draw_bomb_icon(surface: pygame.Surface, center: tuple[float, float], radius: int, color: tuple[int, int, int]) -> None:
     cx, cy = int(center[0]), int(center[1])
     pygame.draw.circle(surface, (7, 11, 18), (cx + 2, cy + 3), radius + 2)

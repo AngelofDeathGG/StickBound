@@ -17,13 +17,17 @@ CENTER_X = WIDTH // 2
 # Mitad superior del campo de batalla (50 % de altura).
 HIGH_ALTITUDE_Y = WORLD_TOP + (WORLD_BOTTOM - WORLD_TOP) * 0.5
 HIGH_ALTITUDE_DAMAGE_MULT = 1.3
+MEDIUM_ALTITUDE_DAMAGE_MULT = 1.0
+LOW_ALTITUDE_DAMAGE_MULT = 0.5
+# Franja de altura "media" alrededor de la mitad del mapa.
+ALTITUDE_MEDIUM_BAND = (WORLD_BOTTOM - WORLD_TOP) * 0.125
 
 # ---------------------------------------------------------------- reglas
 TURN_TIME = 20.0
 TURN_GRACE = 1.15
 MAX_MOVE = 100.0
 MOVE_SPEED = 150.0
-MOVE_DRAIN = 26.0
+MOVE_DRAIN = 90.0
 ANGLE_MIN = 8.0
 ANGLE_MAX = 82.0
 ANGLE_DEFAULT = 45.0
@@ -33,6 +37,22 @@ GRAVITY = 680.0
 MIN_LAUNCH_SPEED = 260.0
 MAX_LAUNCH_SPEED = 900.0
 MAX_HEALTH = 100.0
+
+# Escopeta: se desbloquea al eliminar a un enemigo.
+SHOTGUN_RANGE = 900.0
+SHOTGUN_HEAD_RADIUS = 12.0
+SHOTGUN_BODY_DAMAGE = 25.0
+SHOTGUN_ANGLE_MIN = -40.0
+
+# Zonas de daño de la explosión según dónde golpee al stickman.
+DAMAGE_HEAD_MULT = 1.45
+DAMAGE_BODY_MULT = 1.0
+DAMAGE_LEGS_MULT = 0.35
+TERRAIN_SHIELD_MULT = 0.15
+
+# Láser definitivo: se desbloquea al quedarse con un solo stickman.
+ULTIMATE_DAMAGE = 80.0
+ULTIMATE_RANGE = 1500.0
 
 BLAST_RADIUS = 86.0
 MAX_BLAST_DAMAGE = 64.0
@@ -128,8 +148,11 @@ BATTLE_CONTROLS = {
         "down": (pygame.K_s,),
         "charge": (pygame.K_SPACE,),
         "launch": (pygame.K_z,),
+        "weapon": (pygame.K_e,),
         "move_hint": "A  D   mover",
         "angle_hint": "W  S   ajustar",
+        "weapon_hint": "E  cambiar",
+        "fire_hint": "Z  dispara",
     },
     1: {
         "left": (pygame.K_LEFT,),
@@ -138,8 +161,11 @@ BATTLE_CONTROLS = {
         "down": (pygame.K_DOWN,),
         "charge": (pygame.K_0, pygame.K_KP0),
         "launch": (),
+        "weapon": (pygame.K_RETURN,),
         "move_hint": "←  →   mover",
         "angle_hint": "↑  ↓   ajustar",
+        "weapon_hint": "Enter  cambiar",
+        "fire_hint": "0  dispara",
     },
 }
 

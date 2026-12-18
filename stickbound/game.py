@@ -20,12 +20,18 @@ from .config import (
     CHARGE_TIME,
     CRATER_DEPTH,
     CRATER_RADIUS,
+    DAMAGE_BODY_MULT,
+    DAMAGE_HEAD_MULT,
+    DAMAGE_LEGS_MULT,
     FPS,
     GAMEOVER_REMATCH_KEYS,
     GOLD,
+    ALTITUDE_MEDIUM_BAND,
     HIGH_ALTITUDE_DAMAGE_MULT,
     HIGH_ALTITUDE_Y,
     HUD_Y,
+    LOW_ALTITUDE_DAMAGE_MULT,
+    MEDIUM_ALTITUDE_DAMAGE_MULT,
     MAPS,
     MAX_BLAST_DAMAGE,
     MAX_HEALTH,
@@ -36,14 +42,22 @@ from .config import (
     MIN_UNIT_SPACING,
     MOVE_DRAIN,
     MOVE_SPEED,
+    MUTED,
     PLACEMENT_MOVE_SPEED,
     RPS_BEATS,
     RPS_KEYS,
     RPS_NAMES,
+    SHOTGUN_ANGLE_MIN,
+    SHOTGUN_BODY_DAMAGE,
+    SHOTGUN_HEAD_RADIUS,
+    SHOTGUN_RANGE,
     SIDE_NAMES,
+    TERRAIN_SHIELD_MULT,
     TEXT,
     TURN_GRACE,
     TURN_TIME,
+    ULTIMATE_DAMAGE,
+    ULTIMATE_RANGE,
     WHITE,
     WIDTH,
     HEIGHT,
@@ -61,6 +75,7 @@ from .entities import (
     Shockwave,
     Stickman,
     bait_particles,
+    blood_particles,
     explosion_particles,
 )
 from .layout import gameover_regions, menu_regions
@@ -74,6 +89,11 @@ class PlayerState:
     side: str
     angle: float = ANGLE_DEFAULT
     units: list[Stickman] = field(default_factory=list)
+    shotgun_unlocked: bool = False
+    shotgun_spent: bool = False
+    ultimate_unlocked: bool = False
+    ultimate_spent: bool = False
+    weapon: str = "bomb"
 
     @property
     def color(self) -> tuple[int, int, int]:
@@ -177,6 +197,7 @@ class Game(RenderMixin):
         # Efectos y cámara.
         self.particles: list[Particle] = []
         self.shockwaves: list[Shockwave] = []
+        self.tracers: list[list[float]] = []
         self.floating_texts: list[FloatingText] = []
         self.confetti: list[Particle] = []
         self.confetti_timer = 0.0
@@ -278,12 +299,37 @@ class Game(RenderMixin):
 
         elif self.state == "BATTLE":
             controls = BATTLE_CONTROLS[self.turn_player]
-            if key in controls["charge"] and self.phase == "aiming":
-                if self.turn_grace <= 0 and self.turn_timer > 0 and not self.charging:
+            player = self.players[self.turn_player]
+            if key in controls["weapon"] and self.phase == "aiming" and not self.charging:
+                options = ["bomb"]
+                if player.shotgun_unlocked:
+                    options.append("shotgun")
+                if player.ultimate_unlocked:
+                    options.append("ultimate")
+                if len(options) > 1:
+                    current = options.index(player.weapon) if player.weapon in options else 0
+                    player.weapon = options[(current + 1) % len(options)]
+                    if player.weapon == "bomb":
+                        player.angle = max(ANGLE_MIN, player.angle)
+            elif key in controls["charge"] and self.phase == "aiming":
+                if player.weapon == "shotgun":
+                    if self.turn_grace <= 0 and self.turn_timer > 0:
+                        self._fire_shotgun()
+                elif player.weapon == "ultimate":
+                    if self.turn_grace <= 0 and self.turn_timer > 0:
+                        self._fire_ultimate()
+                elif self.turn_grace <= 0 and self.turn_timer > 0 and not self.charging:
                     self.charging = True
                     self.charge = 0.0
-            elif key in controls["launch"] and self.phase == "aiming" and self.charging:
-                self._fire_bomb()
+            elif key in controls["launch"] and self.phase == "aiming":
+                if player.weapon == "shotgun":
+                    if self.turn_grace <= 0 and self.turn_timer > 0:
+                        self._fire_shotgun()
+                elif player.weapon == "ultimate":
+                    if self.turn_grace <= 0 and self.turn_timer > 0:
+                        self._fire_ultimate()
+                elif self.charging:
+                    self._fire_bomb()
 
         elif self.state == "GAMEOVER":
             if key in GAMEOVER_REMATCH_KEYS:
@@ -343,6 +389,7 @@ class Game(RenderMixin):
         self.charging = False
         self.particles.clear()
         self.shockwaves.clear()
+        self.tracers.clear()
         self.floating_texts.clear()
         self.confetti.clear()
         self.victory_winner = None
@@ -374,6 +421,7 @@ class Game(RenderMixin):
         self.victory_winner = None
         self.particles.clear()
         self.shockwaves.clear()
+        self.tracers.clear()
         self.floating_texts.clear()
         self.confetti.clear()
         self.banner_timer = 0.0
@@ -503,6 +551,7 @@ class Game(RenderMixin):
         self.charging = False
         self.particles.clear()
         self.shockwaves.clear()
+        self.tracers.clear()
         self.floating_texts.clear()
         self.begin_turn(first_player, opening=True)
 
@@ -531,6 +580,8 @@ class Game(RenderMixin):
         self.turn_timer = TURN_TIME
         self.turn_grace = TURN_GRACE
         self.movement = MAX_MOVE
+        self.players[player_idx].weapon = "bomb"
+        self.players[player_idx].angle = max(ANGLE_MIN, self.players[player_idx].angle)
         self.charge = 0.0
         self.charging = False
         self.phase = "aiming"
@@ -556,6 +607,148 @@ class Game(RenderMixin):
         self.phase = "projectile"
         self.particles.extend(bait_particles(mx, my, player.light, self.rng))
         self._add_shake(0.16, 3.0)
+
+    def _fire_shotgun(self) -> None:
+        if self.active_unit is None:
+            return
+        player = self.players[self.turn_player]
+        if player.weapon != "shotgun" or not player.shotgun_unlocked:
+            return
+        unit = self.active_unit
+        rad = math.radians(player.angle)
+        dx = unit.facing * math.cos(rad)
+        dy = -math.sin(rad)
+        ox, oy = unit.muzzle_pos(player.angle)
+        hit_pos = (ox + dx * SHOTGUN_RANGE, oy + dy * SHOTGUN_RANGE)
+        enemies = [enemy for enemy in self.players[1 - self.turn_player].units if enemy.alive]
+        hit_unit: Stickman | None = None
+        is_head = False
+        distance = 0.0
+        step = 2.0
+        while distance <= SHOTGUN_RANGE:
+            px = ox + dx * distance
+            py = oy + dy * distance
+            if px < -20 or px > WIDTH + 20 or py < -40 or py > HEIGHT + 40:
+                hit_pos = (px, py)
+                break
+            if py >= self.terrain.surface_y(px):
+                hit_pos = (px, py)
+                break
+            struck = False
+            for enemy in enemies:
+                hx, hy = enemy.head
+                if math.hypot(px - hx, py - hy) <= SHOTGUN_HEAD_RADIUS:
+                    hit_unit = enemy
+                    is_head = True
+                    hit_pos = (px, py)
+                    struck = True
+                    break
+                if enemy.hit_by_point(px, py, radius=1.0):
+                    hit_unit = enemy
+                    is_head = False
+                    hit_pos = (px, py)
+                    struck = True
+                    break
+            if struck:
+                break
+            distance += step
+
+        self.tracers.append([ox, oy, hit_pos[0], hit_pos[1], 0.13, 0.13, (255, 238, 190), 2])
+        self.particles.extend(bait_particles(ox, oy, player.light, self.rng))
+        self._add_shake(0.24, 6.5)
+        self.charging = False
+        self.charge = 0.0
+        player.weapon = "bomb"
+        player.shotgun_unlocked = False
+        player.shotgun_spent = True
+        self.phase = "settle"
+        self.settle_timer = 0.95
+        self.settle_reason = "shotgun"
+
+        if hit_unit is not None:
+            if is_head:
+                hx, hy = hit_unit.head
+                hit_unit.damage(hit_unit.health + 1.0)
+                self.particles.extend(blood_particles(hx, hy, self.rng))
+                self.floating_texts.append(
+                    FloatingText(hx, hy - 36, "¡HEADSHOT!", (255, 86, 96), 24, 1.35)
+                )
+                self.floating_texts.append(
+                    FloatingText(hx, hy + 26, "K.O.", hit_unit.light, 22, 1.35)
+                )
+                self.flash_timer = 0.08
+            else:
+                actual = hit_unit.damage(SHOTGUN_BODY_DAMAGE)
+                if actual > 0:
+                    self.floating_texts.append(
+                        FloatingText(hit_unit.x, hit_unit.y - 74, f"-{int(round(actual))}", WHITE, 24, 1.0)
+                    )
+                if not hit_unit.alive:
+                    self.particles.extend(bait_particles(hit_unit.x, hit_unit.y - 30, hit_unit.light, self.rng))
+                    self.floating_texts.append(
+                        FloatingText(hit_unit.x, hit_unit.y - 100, "K.O.", hit_unit.light, 28, 1.35)
+                    )
+
+    @staticmethod
+    def _ray_hits_unit(ox: float, oy: float, dx: float, dy: float, unit: Stickman, max_dist: float) -> bool:
+        hx, hy = unit.head
+        vx, vy = hx - ox, hy - oy
+        proj = vx * dx + vy * dy
+        if 0.0 <= proj <= max_dist and abs(vx * dy - vy * dx) <= 11.0:
+            return True
+        ax, ay = unit.x, unit.y - 50
+        bx, by = unit.x, unit.y - 2
+        for i in range(0, 14):
+            t = i / 13
+            px = ax + (bx - ax) * t
+            py = ay + (by - ay) * t
+            vx, vy = px - ox, py - oy
+            proj = vx * dx + vy * dy
+            if 0.0 <= proj <= max_dist and abs(vx * dy - vy * dx) <= 9.0:
+                return True
+        return False
+
+    def _fire_ultimate(self) -> None:
+        if self.active_unit is None:
+            return
+        player = self.players[self.turn_player]
+        if player.weapon != "ultimate" or not player.ultimate_unlocked:
+            return
+        unit = self.active_unit
+        rad = math.radians(player.angle)
+        dx = unit.facing * math.cos(rad)
+        dy = -math.sin(rad)
+        ox, oy = unit.muzzle_pos(player.angle)
+        ex = ox + dx * ULTIMATE_RANGE
+        ey = oy + dy * ULTIMATE_RANGE
+        enemies = [enemy for enemy in self.players[1 - self.turn_player].units if enemy.alive]
+
+        for enemy in enemies:
+            if not self._ray_hits_unit(ox, oy, dx, dy, enemy, ULTIMATE_RANGE):
+                continue
+            actual = enemy.damage(ULTIMATE_DAMAGE)
+            if actual > 0:
+                self.floating_texts.append(
+                    FloatingText(enemy.x, enemy.y - 74, f"-{int(round(actual))}", (255, 130, 138), 24, 1.0)
+                )
+            if not enemy.alive:
+                self.particles.extend(bait_particles(enemy.x, enemy.y - 30, enemy.light, self.rng))
+                self.floating_texts.append(
+                    FloatingText(enemy.x, enemy.y - 100, "K.O.", enemy.light, 28, 1.35)
+                )
+
+        self.tracers.append([ox, oy, ex, ey, 0.34, 0.34, (255, 58, 70), 2])
+        self.particles.extend(bait_particles(ox, oy, (255, 130, 138), self.rng))
+        self._add_shake(0.3, 7.5)
+        self.flash_timer = 0.1
+        self.charging = False
+        self.charge = 0.0
+        player.weapon = "bomb"
+        player.ultimate_unlocked = False
+        player.ultimate_spent = True
+        self.phase = "settle"
+        self.settle_timer = 0.95
+        self.settle_reason = "ultimate"
 
     def _update_battle(self, dt: float) -> None:
         for player in self.players:
@@ -596,8 +789,9 @@ class Game(RenderMixin):
                 self._after_settle()
 
     def _update_movement(self, dt: float) -> None:
-        if self.active_unit is None or self.movement <= 0:
+        if self.active_unit is None:
             return
+        unlimited = self.players[self.turn_player].shotgun_unlocked
         controls = BATTLE_CONTROLS[self.turn_player]
         keys = pygame.key.get_pressed()
         left = any(keys[key] for key in controls["left"])
@@ -605,6 +799,10 @@ class Game(RenderMixin):
         if left == right:
             return
         direction = 1 if right else -1
+        # Mirar hacia donde caminas, aunque ya no quede movimiento para avanzar.
+        self.active_unit.facing = direction
+        if not unlimited and self.movement <= 0:
+            return
         old_x = self.active_unit.x
         new_x = max(28.0, min(WIDTH - 28.0, old_x + direction * MOVE_SPEED * dt))
         if abs(new_x - old_x) < 0.01:
@@ -612,7 +810,8 @@ class Game(RenderMixin):
         self.active_unit.x = new_x
         self.active_unit.y = self.terrain.surface_y(new_x)
         self.active_unit.walk_phase += dt * 10.5
-        self.movement = max(0.0, self.movement - MOVE_DRAIN * dt)
+        if not unlimited:
+            self.movement = max(0.0, self.movement - MOVE_DRAIN * dt)
 
     def _update_aim(self, dt: float) -> None:
         player = self.players[self.turn_player]
@@ -622,10 +821,11 @@ class Game(RenderMixin):
         down = any(keys[key] for key in controls["down"])
         if up == down:
             return
+        min_angle = ANGLE_MIN if player.weapon == "bomb" else SHOTGUN_ANGLE_MIN
         if up:
             player.angle = min(ANGLE_MAX, player.angle + ANGLE_SPEED * dt)
         else:
-            player.angle = max(ANGLE_MIN, player.angle - ANGLE_SPEED * dt)
+            player.angle = max(min_angle, player.angle - ANGLE_SPEED * dt)
 
     def _timeout_turn(self) -> None:
         self.turn_timer = 0.0
@@ -651,27 +851,50 @@ class Game(RenderMixin):
         self._add_shake(0.48, 11.0)
         self.flash_timer = 0.12
 
-        high_shot = impact.peak_y is not None and impact.peak_y <= HIGH_ALTITUDE_Y
-        damage_multiplier = HIGH_ALTITUDE_DAMAGE_MULT if high_shot else 1.0
-        if high_shot:
+        peak_y = impact.peak_y
+        if peak_y is not None and peak_y <= HIGH_ALTITUDE_Y - ALTITUDE_MEDIUM_BAND:
+            damage_multiplier = HIGH_ALTITUDE_DAMAGE_MULT
             self.floating_texts.append(
                 FloatingText(x, y - 136, "¡TIRO ALTO!  +30%", GOLD, 15, 1.0)
             )
+        elif peak_y is not None and peak_y <= HIGH_ALTITUDE_Y + ALTITUDE_MEDIUM_BAND:
+            damage_multiplier = MEDIUM_ALTITUDE_DAMAGE_MULT
+            self.floating_texts.append(
+                FloatingText(x, y - 136, "TIRO MEDIO", (168, 196, 222), 14, 0.95)
+            )
+        else:
+            damage_multiplier = LOW_ALTITUDE_DAMAGE_MULT
+            self.floating_texts.append(
+                FloatingText(x, y - 136, "TIRO BAJO  ·  -50%", MUTED, 13, 0.95)
+            )
 
         hit_any = False
+        killed_enemy = False
         for player in self.players:
             for unit in player.units:
                 if not unit.alive:
                     continue
-                distance = unit.distance_to(x, y)
+                distance, zone, zone_point = unit.blast_zone(x, y)
                 if distance > BLAST_RADIUS:
                     continue
                 hit_any = True
                 falloff = max(0.0, 1.0 - distance / BLAST_RADIUS)
-                raw_damage = MAX_BLAST_DAMAGE * (falloff ** 0.75) * damage_multiplier
+                if zone == "head":
+                    zone_mult = DAMAGE_HEAD_MULT
+                elif zone == "body":
+                    zone_mult = DAMAGE_BODY_MULT
+                else:
+                    zone_mult = DAMAGE_LEGS_MULT
+                shielded = self.terrain.blocks_line(x, y, zone_point[0], zone_point[1])
+                shield_mult = TERRAIN_SHIELD_MULT if shielded else 1.0
+                raw_damage = MAX_BLAST_DAMAGE * (falloff ** 0.75) * damage_multiplier * zone_mult * shield_mult
                 if unit is impact.target:
-                    raw_damage += 8.0
-                damage = max(4, int(round(raw_damage)))
+                    raw_damage += 8.0 * shield_mult
+                damage = max(1 if shielded else 4, int(round(raw_damage)))
+                if shielded:
+                    self.floating_texts.append(
+                        FloatingText(unit.x, unit.y - 90, "CUBIERTO", MUTED, 12, 0.95)
+                    )
                 actual = unit.damage(damage)
                 if actual > 0:
                     self.floating_texts.append(
@@ -682,6 +905,17 @@ class Game(RenderMixin):
                     self.floating_texts.append(
                         FloatingText(unit.x, unit.y - 100, "K.O.", unit.light, 28, 1.35)
                     )
+                    if player.index != team:
+                        killed_enemy = True
+
+        killer = self.players[team]
+        if killed_enemy and not killer.shotgun_unlocked and not killer.shotgun_spent:
+            killer.shotgun_unlocked = True
+            self.floating_texts.append(
+                FloatingText(CENTER_X, 214, "¡ESCOPETA DESBLOQUEADA!", GOLD, 24, 1.8)
+            )
+            self.banner_text = "¡ESCOPETA DESBLOQUEADA!"
+            self.banner_timer = 1.7
 
         if not hit_any:
             self.floating_texts.append(
@@ -701,7 +935,21 @@ class Game(RenderMixin):
     def _after_settle(self) -> None:
         if self._finish_match():
             return
+        self._check_ultimate_unlocks()
         self.begin_turn(1 - self.turn_player)
+
+    def _check_ultimate_unlocks(self) -> None:
+        for idx, player in enumerate(self.players):
+            if player.ultimate_unlocked or player.ultimate_spent:
+                continue
+            if len(player.alive_units()) != 1:
+                continue
+            if not self.players[1 - idx].alive_units():
+                continue
+            player.ultimate_unlocked = True
+            self.floating_texts.append(
+                FloatingText(CENTER_X, 248, f"¡LÁSER DEFINITIVO DEL JUGADOR {idx + 1}!", (255, 110, 120), 22, 1.8)
+            )
 
     def _finish_match(self) -> bool:
         p1_alive = len(self.players[0].alive_units())
@@ -828,6 +1076,9 @@ class Game(RenderMixin):
         for label in self.floating_texts:
             label.update(dt)
         self.floating_texts = [t for t in self.floating_texts if t.life > 0]
+        for tracer in self.tracers:
+            tracer[4] -= dt
+        self.tracers = [tracer for tracer in self.tracers if tracer[4] > 0]
 
     def _update_hover(self) -> None:
         self.hovered = None

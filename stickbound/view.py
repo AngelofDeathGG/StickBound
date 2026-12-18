@@ -20,14 +20,11 @@ from .config import (
     DIM,
     GOLD,
     GOLD_LIGHT,
-    GRAVITY,
     GRASS_LIGHT,
     HEIGHT,
     HUD_Y,
     MAPS,
-    MAX_LAUNCH_SPEED,
     MAX_MOVE,
-    MIN_LAUNCH_SPEED,
     MIN_UNIT_SPACING,
     MUTED,
     PANEL,
@@ -675,6 +672,7 @@ class RenderMixin:
                 angle=angle,
                 charging=is_active and self.charging,
                 time=self.time,
+                weapon=player.weapon if is_active and player is not None else "bomb",
             )
 
         if show_active and self.projectile is not None:
@@ -699,33 +697,6 @@ class RenderMixin:
         pygame.draw.line(self.screen, color, (x + 6, y - 19), (x - 6, y - 9), 1)
         ui.text(self.screen, f"K.O. {unit.number}", 8, color, (x, y + 2), "midtop", True)
 
-    def _predict_trajectory(self) -> tuple[list[tuple[float, float]], tuple[float, float] | None]:
-        if self.active_unit is None:
-            return [], None
-        player = self.players[self.turn_player]
-        unit = self.active_unit
-        angle = math.radians(player.angle)
-        speed = MIN_LAUNCH_SPEED + (MAX_LAUNCH_SPEED - MIN_LAUNCH_SPEED) * self.charge
-        x, y = unit.muzzle_pos(player.angle)
-        vx = unit.facing * math.cos(angle) * speed
-        vy = -math.sin(angle) * speed
-        dt = 0.032
-        points: list[tuple[float, float]] = []
-        impact = None
-        for i in range(120):
-            vy += GRAVITY * dt
-            vx += self.wind_force * dt
-            x += vx * dt
-            y += vy * dt
-            if x < -30 or x > WIDTH + 30 or y > HEIGHT + 40:
-                break
-            if i > 1 and 0 <= x < WIDTH and y >= self.terrain.surface_y(x):
-                impact = (x, self.terrain.surface_y(x))
-                points.append(impact)
-                break
-            points.append((x, y))
-        return points, impact
-
     def _draw_aim_guide(self, offset: tuple[int, int]) -> None:
         if self.active_unit is None:
             return
@@ -737,30 +708,8 @@ class RenderMixin:
         end = (mx + self.active_unit.facing * math.cos(angle) * 86 + ox, my - math.sin(angle) * 86 + oy)
         ui.dashed_line(self.screen, lerp_color(color, SKY_TOP, 0.28), (mx + ox, my + oy), end, dash=6, gap=6, width=2)
 
-        if not self.charging:
-            return
-        points, impact = self._predict_trajectory()
-        if not points:
-            return
-        layer = getattr(self, "_aim_layer", None)
-        if layer is None:
-            layer = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            self._aim_layer = layer
-        else:
-            layer.fill((0, 0, 0, 0))
-        for i in range(1, len(points), 2):
-            x, y = points[i]
-            fade = 1.0 - (i / len(points)) * 0.45
-            radius = 2 if i % 4 else 3
-            pygame.draw.circle(layer, (*color, int(215 * fade)), (int(x + ox), int(y + oy)), radius)
-        if impact:
-            ix, iy = impact
-            pygame.draw.circle(layer, (*color, 190), (int(ix + ox), int(iy + oy)), 12, 2)
-            pygame.draw.circle(layer, (255, 236, 178, 150), (int(ix + ox), int(iy + oy)), 3)
-        self.screen.blit(layer, (0, 0))
-
     def _draw_effects(self, offset: tuple[int, int]) -> None:
-        if not self.particles and not self.shockwaves:
+        if not self.particles and not self.shockwaves and not self.tracers:
             return
         layer = getattr(self, "_fx_layer", None)
         if layer is None:
@@ -768,6 +717,12 @@ class RenderMixin:
             self._fx_layer = layer
         else:
             layer.fill((0, 0, 0, 0))
+        for x1, y1, x2, y2, life, max_life, color, core_width in self.tracers:
+            ratio = max(0.0, min(1.0, life / max(0.001, max_life)))
+            p1 = (int(x1 + offset[0]), int(y1 + offset[1]))
+            p2 = (int(x2 + offset[0]), int(y2 + offset[1]))
+            pygame.draw.line(layer, (*color, int(60 * ratio)), p1, p2, max(2, int(core_width * 3)))
+            pygame.draw.line(layer, (*color, int(235 * ratio)), p1, p2, max(1, int(core_width * ratio)))
         for wave in self.shockwaves:
             wave.draw(layer, offset)
         for particle in self.particles:
@@ -809,29 +764,39 @@ class RenderMixin:
         ui.text(self.screen, f"HP {int(unit.health)}", 10, hp_color, (card.right - 13, card.y + 50), "topright", True)
         ui.bar(self.screen, pygame.Rect(card.x + 23, card.y + 69, card.width - 46, 8), unit.ratio, hp_color, border=(35, 51, 72))
 
+        # Arma.
+        self._draw_weapon_card(pygame.Rect(254, 604, 146, 98))
+
         # Movimiento.
-        mx = 266
+        mx = 410
+        unlimited = player.shotgun_unlocked
         ui.text(self.screen, "MOVIMIENTO", 10, MUTED, (mx, 606), "topleft", True)
-        move_color = accent if self.movement > 0 else (255, 96, 99)
-        move_label = f"{int(round(self.movement))}%" if self.movement > 0 else "AGOTADO"
-        ui.text(self.screen, move_label, 10, move_color, (536, 606), "topright", True)
-        ui.bar(self.screen, pygame.Rect(mx, 626, 270, 14), self.movement / MAX_MOVE, move_color, border=(35, 51, 72), radius=6)
+        if unlimited:
+            move_color = GOLD_LIGHT
+            move_label = "ILIMITADO"
+            move_ratio = 1.0
+        else:
+            move_color = accent if self.movement > 0 else (255, 96, 99)
+            move_label = f"{int(round(self.movement))}%" if self.movement > 0 else "AGOTADO"
+            move_ratio = self.movement / MAX_MOVE
+        ui.text(self.screen, move_label, 10, move_color, (610, 606), "topright", True)
+        ui.bar(self.screen, pygame.Rect(mx, 626, 200, 14), move_ratio, move_color, border=(35, 51, 72), radius=6)
         ui.text(self.screen, controls["move_hint"], 10, DIM, (mx, 650))
-        ui.text(self.screen, "Se repone al empezar tu turno.", 9, DIM, (mx, 671))
+        ui.text(self.screen, "Sin límite este turno." if unlimited else "Se repone al empezar tu turno.", 9, DIM, (mx, 671))
 
         # Ángulo.
-        pygame.draw.line(self.screen, (35, 52, 74), (548, 604), (548, 699), 1)
-        ui.text(self.screen, "ÁNGULO", 10, MUTED, (568, 606), "topleft", True)
-        ui.text(self.screen, f"{int(round(player.angle))}°", 30, WHITE, (568, 621), "topleft", True)
-        ui.text(self.screen, controls["angle_hint"], 10, DIM, (568, 671))
+        pygame.draw.line(self.screen, (35, 52, 74), (620, 604), (620, 699), 1)
+        ui.text(self.screen, "ÁNGULO", 10, MUTED, (632, 606), "topleft", True)
+        ui.text(self.screen, f"{int(round(player.angle))}°", 30, WHITE, (632, 621), "topleft", True)
+        ui.text(self.screen, controls["angle_hint"], 10, DIM, (632, 671))
 
         # Carga.
-        pygame.draw.line(self.screen, (35, 52, 74), (714, 604), (714, 699), 1)
-        cx = 734
+        pygame.draw.line(self.screen, (35, 52, 74), (756, 604), (756, 699), 1)
+        cx = 768
         ui.text(self.screen, "CARGA DE LANZAMIENTO", 10, MUTED, (cx, 606), "topleft", True)
         charge_color = lerp_color(GOLD, (255, 105, 67), self.charge)
         ui.text(self.screen, f"{int(round(self.charge * 100))}%", 10, charge_color, (1262, 606), "topright", True)
-        charge_rect = pygame.Rect(cx, 626, 528, 18)
+        charge_rect = pygame.Rect(cx, 626, 494, 18)
         ui.bar(self.screen, charge_rect, self.charge, charge_color, border=(43, 59, 80), radius=7)
         for tick in (0.25, 0.5, 0.75):
             tx = int(charge_rect.x + charge_rect.width * tick)
@@ -845,11 +810,22 @@ class RenderMixin:
             status = "BOMBA EN VUELO  ·  El tiempo está en pausa"
             status_color = GOLD_LIGHT
         elif self.phase == "settle":
-            status = "RESOLVIENDO EL IMPACTO..."
+            if self.settle_reason == "shotgun":
+                status = "ESCOPETA DISPARADA  ·  Resolviendo el impacto..."
+            elif self.settle_reason == "ultimate":
+                status = "LÁSER DISPARADO  ·  Resolviendo el impacto..."
+            else:
+                status = "RESOLVIENDO EL IMPACTO..."
             status_color = MUTED
         elif self.turn_grace > 0:
             status = "PREPARADO  ·  El contador comienza en un instante"
             status_color = team_light(self.turn_player)
+        elif player.weapon == "shotgun":
+            status = f"ESCOPETA LISTA  ·  {controls['fire_hint']}  ·  Apunta a la cabeza"
+            status_color = GOLD_LIGHT
+        elif player.weapon == "ultimate":
+            status = f"LÁSER DEFINITIVO LISTO  ·  {controls['fire_hint']}  ·  Atraviesa todo"
+            status_color = (255, 130, 138)
         elif self.charging:
             if self.turn_player == 0:
                 status = "MANTÉN ESPACIO  ·  Z O SUELTA PARA LANZAR"
@@ -863,7 +839,96 @@ class RenderMixin:
                 status = "MANTÉN 0 para cargar  ·  SUELTA para lanzar"
             status_color = DIM
         ui.text(self.screen, status, 10, status_color, (cx, 654), "topleft", True)
-        ui.text(self.screen, "El viento desvía la bomba  ·  +30% de daño sobre el 50% de altura.", 9, DIM, (cx, 674))
+        if player.weapon == "shotgun":
+            hint = "Un solo uso  ·  Si aciertas en la cabeza, K.O. instantáneo."
+        elif player.weapon == "ultimate":
+            hint = "Un solo uso  ·  Línea recta que lo atraviesa todo  ·  80 de daño  ·  No destruye el terreno."
+        else:
+            hint = "Alto +30%  ·  Medio normal  ·  Bajo -50%  ·  Cabeza: más daño  ·  Pies: muy poco."
+        ui.text(self.screen, hint, 9, DIM, (cx, 674))
+
+    def _draw_weapon_card(self, rect: pygame.Rect) -> None:
+        player = self.players[self.turn_player]
+        controls = BATTLE_CONTROLS[self.turn_player]
+        has_shotgun = player.shotgun_unlocked
+        has_laser = player.ultimate_unlocked
+        selected = player.weapon
+        if selected == "shotgun" and not has_shotgun:
+            selected = "bomb"
+        elif selected == "ultimate" and not has_laser:
+            selected = "bomb"
+        team_accent = team_color(self.turn_player)
+        laser_selected = selected == "ultimate"
+        shotgun_selected = selected == "shotgun"
+        accent = (255, 70, 82) if laser_selected else GOLD if shotgun_selected else team_accent
+        ui.panel(
+            self.screen,
+            rect,
+            fill=lerp_color(PANEL, accent, 0.14 if (shotgun_selected or laser_selected) else 0.03),
+            border=lerp_color(BORDER, accent, 0.85 if (shotgun_selected or laser_selected) else 0.32),
+            radius=14,
+            alpha=246,
+            border_width=2 if (shotgun_selected or laser_selected) else 1,
+        )
+        ui.text(self.screen, "ARMA", 8, MUTED, (rect.x + 8, rect.y + 6), "topleft", True)
+
+        slot_y = rect.y + 19
+        slot_w, slot_h = 40, 38
+        bomb_rect = pygame.Rect(rect.x + 7, slot_y, slot_w, slot_h)
+        bomb_selected = selected == "bomb"
+        bomb_fill = lerp_color(PANEL_LIGHT, team_accent, 0.34 if bomb_selected else 0.08)
+        bomb_border = lerp_color(BORDER, team_accent, 0.85 if bomb_selected else 0.35)
+        ui.panel(self.screen, bomb_rect, fill=bomb_fill, border=bomb_border, radius=8, alpha=250, border_width=2 if bomb_selected else 1, shadow=False)
+        ui.draw_bomb_icon(self.screen, bomb_rect.center, 6, GOLD if bomb_selected else lerp_color(GOLD, DIM, 0.35))
+
+        facing = 1 if player.side == "left" else -1
+
+        if not player.shotgun_spent:
+            shot_rect = pygame.Rect(rect.x + 51, slot_y, slot_w, slot_h)
+            if has_shotgun:
+                fill = lerp_color(PANEL, GOLD, 0.42 if shotgun_selected else 0.28)
+                border = GOLD_LIGHT if shotgun_selected else GOLD
+                icon_color = GOLD_LIGHT
+                border_width = 2 if shotgun_selected else 1
+            else:
+                fill = (36, 42, 52)
+                border = (76, 86, 100)
+                icon_color = (124, 134, 150)
+                border_width = 1
+            ui.panel(self.screen, shot_rect, fill=fill, border=border, radius=8, alpha=250, border_width=border_width, shadow=False)
+            ui.draw_shotgun_icon(self.screen, shot_rect.center, 36, icon_color, facing)
+
+        if not player.ultimate_spent:
+            laser_rect = pygame.Rect(rect.x + 95, slot_y, slot_w, slot_h)
+            if has_laser:
+                fill = lerp_color(PANEL, (255, 60, 72), 0.5 if laser_selected else 0.36)
+                border = (255, 140, 148) if laser_selected else (255, 90, 100)
+                icon_color = (255, 196, 200)
+                border_width = 2 if laser_selected else 1
+            else:
+                fill = (36, 42, 52)
+                border = (76, 86, 100)
+                icon_color = (124, 134, 150)
+                border_width = 1
+            ui.panel(self.screen, laser_rect, fill=fill, border=border, radius=8, alpha=250, border_width=border_width, shadow=False)
+            ui.draw_laser_icon(self.screen, laser_rect.center, 32, icon_color, facing)
+
+        if selected == "shotgun":
+            ui.text(self.screen, "ESCOPETA", 9, GOLD_LIGHT, (rect.centerx, rect.y + 62), "midtop", True)
+            ui.text(self.screen, controls["fire_hint"], 8, GOLD_LIGHT, (rect.centerx, rect.y + 75), "midtop", True)
+            ui.text(self.screen, controls["weapon_hint"], 8, MUTED, (rect.centerx, rect.y + 86), "midtop", True)
+        elif selected == "ultimate":
+            ui.text(self.screen, "LÁSER", 9, (255, 150, 156), (rect.centerx, rect.y + 62), "midtop", True)
+            ui.text(self.screen, controls["fire_hint"], 8, (255, 150, 156), (rect.centerx, rect.y + 75), "midtop", True)
+            ui.text(self.screen, controls["weapon_hint"], 8, MUTED, (rect.centerx, rect.y + 86), "midtop", True)
+        elif has_shotgun or has_laser:
+            ui.text(self.screen, "BOMBA", 9, WHITE, (rect.centerx, rect.y + 62), "midtop", True)
+            ui.text(self.screen, controls["weapon_hint"], 8, MUTED, (rect.centerx, rect.y + 75), "midtop", True)
+            ui.text(self.screen, "Un solo uso", 8, DIM, (rect.centerx, rect.y + 86), "midtop", True)
+        else:
+            ui.text(self.screen, "BOMBA", 9, WHITE, (rect.centerx, rect.y + 62), "midtop", True)
+            ui.text(self.screen, "BLOQUEADAS", 8, (130, 138, 152), (rect.centerx, rect.y + 76), "midtop", True)
+            ui.text(self.screen, "Mata a un rival", 8, DIM, (rect.centerx, rect.y + 87), "midtop", True)
 
     def _draw_team_card(self, player_idx: int, rect: pygame.Rect) -> None:
         player = self.players[player_idx]
@@ -929,7 +994,6 @@ class RenderMixin:
         direction = self.wind_direction
         ratio = max(0.0, min(1.0, (strength - 1) / 9))
         color = lerp_color((118, 166, 197), GOLD, ratio)
-        arrow = "→" if direction > 0 else "←"
         side_label = "DERECHA" if direction > 0 else "IZQUIERDA"
         ui.panel(
             self.screen,
@@ -939,20 +1003,35 @@ class RenderMixin:
             radius=14,
             alpha=245,
         )
-        ui.text(self.screen, "VIENTO  ·  CADA 2 TURNOS", 8, MUTED, (rect.x + 13, rect.y + 6), "topleft", True)
-        ui.text(self.screen, side_label, 8, color, (rect.right - 13, rect.y + 7), "topright", True)
-        ui.text(self.screen, arrow, 25, color, (rect.x + 14, rect.y + 15), "topleft", True, shadow=True)
-        ui.text(self.screen, f"{strength}/10", 20, WHITE, (rect.x + 47, rect.y + 17), "topleft", True)
+        ui.text(self.screen, "VIENTO  ·  CADA 2 TURNOS", 8, MUTED, (rect.x + 13, rect.y + 5), "topleft", True)
+        ui.text(self.screen, side_label, 8, color, (rect.right - 13, rect.y + 6), "topright", True)
 
-        bar_x = rect.x + 13
-        bar_y = rect.bottom - 12
-        bar_w = rect.width - 26
-        gap = 3
-        cell_w = (bar_w - gap * 9) / 10
-        for i in range(10):
-            cell = pygame.Rect(int(bar_x + i * (cell_w + gap)), bar_y, int(cell_w), 5)
-            fill = color if i < strength else (28, 43, 62)
-            pygame.draw.rect(self.screen, fill, cell, border_radius=2)
+        # Icono circular: fondo proporcional a la fuerza y flecha de dirección.
+        dial_c = (rect.x + 39, rect.y + 37)
+        radius = 19
+        pygame.draw.circle(self.screen, (3, 7, 12), (dial_c[0], dial_c[1] + 2), radius + 3)
+        pygame.draw.circle(self.screen, (12, 24, 40), dial_c, radius + 1)
+        pygame.draw.circle(self.screen, lerp_color((26, 43, 63), color, 0.35 + 0.35 * ratio), dial_c, radius)
+        if ratio > 0.01:
+            pie = [dial_c]
+            for i in range(25):
+                a = -math.pi / 2 + math.tau * ratio * i / 24
+                pie.append((dial_c[0] + math.cos(a) * (radius - 1), dial_c[1] + math.sin(a) * (radius - 1)))
+            pygame.draw.polygon(self.screen, lerp_color((30, 48, 70), color, 0.55), pie)
+        for i in range(40):
+            if i / 40 > ratio:
+                break
+            a = -math.pi / 2 + math.tau * (i / 40)
+            px = dial_c[0] + math.cos(a) * (radius - 1)
+            py = dial_c[1] + math.sin(a) * (radius - 1)
+            pygame.draw.circle(self.screen, color, (int(px), int(py)), 1)
+        pygame.draw.circle(self.screen, (4, 8, 14), dial_c, radius + 1, 2)
+        pygame.draw.circle(self.screen, lerp_color(BORDER, color, 0.7), dial_c, radius + 2, 1)
+        arrow_color = WHITE if ratio > 0.55 else lerp_color(color, WHITE, 0.35)
+        ui.draw_wind_arrow(self.screen, (dial_c[0], dial_c[1]), 13.0, direction, arrow_color)
+
+        ui.text(self.screen, f"{strength}/10", 24, WHITE, (rect.x + 68, rect.y + 33), "midleft", True, shadow=True, family="display")
+        ui.text(self.screen, "FUERZA", 8, MUTED, (rect.x + 70, rect.y + 48), "midleft", True)
 
     def _draw_battle_banner(self) -> None:
         if self.banner_timer <= 0 or not self.banner_text:

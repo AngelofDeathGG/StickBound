@@ -89,6 +89,23 @@ class Terrain:
         frac = x - i
         return self.heights[i] * (1.0 - frac) + self.heights[i + 1] * frac
 
+    def blocks_line(self, x1: float, y1: float, x2: float, y2: float) -> bool:
+        """True si el terreno se interpone en algún punto del segmento."""
+        dx, dy = x2 - x1, y2 - y1
+        length = math.hypot(dx, dy)
+        if length < 1.0:
+            return False
+        steps = max(2, int(length / 3.0))
+        for i in range(1, steps):
+            t = i / steps
+            px = x1 + dx * t
+            py = y1 + dy * t
+            if px < 0 or px > self.width - 1:
+                continue
+            if py > self.surface_y(px) + 1.0:
+                return True
+        return False
+
     def carve(self, cx: float, radius: int = CRATER_RADIUS, depth: int = CRATER_DEPTH) -> bool:
         """Hunde el terreno alrededor de un impacto. Devuelve True si cambió algo."""
         left = max(0, int(cx - radius))
